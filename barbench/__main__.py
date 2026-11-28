@@ -54,7 +54,7 @@ def main(argv=None):
         "--held-out-for",
         help="comma-separated readers: the photos held out for all of them, as published comparisons use",
     )
-    shots.add_argument("--dev-for", help="a reader: every photo it does not hold out, for its own development runs")
+    shots.add_argument("--dev-for", help="a reader: every photo it neither holds out nor leaves out, for its own development runs")
     views = sub.add_parser("annotate", help="draw views for placing a symbol's corners by eye")
     kinds = views.add_subparsers(dest="view", required=True)
     for name, extra, about in (

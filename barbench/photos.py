@@ -529,7 +529,9 @@ def generate(out_dir, cache, listings=None, opener=urllib.request.urlopen, chose
     """Writes the photo tier to `out_dir` as PGMs with `manifest.json`,
     downloading into `cache` as needed: the photos in the `chosen` slices,
     added after `added_after` (a date) when that is given, less those that
-    `leave_out` (slices and a date, as slices.held_out_by gives) names.
+    `leave_out` names: as slices.held_out_by gives it, photos in its slices
+    added after its date, and every photo in the slices it leaves out
+    whole.
     Returns the manifest."""
     listings = load_lists() if listings is None else listings
     for listing in listings:
@@ -541,7 +543,10 @@ def generate(out_dir, cache, listings=None, opener=urllib.request.urlopen, chose
     def wanted(e):
         if e["slice"] not in chosen or (added_after is not None and e["added"] <= added_after):
             return False
-        return leave_out is None or not (e["slice"] in leave_out[0] and e["added"] > leave_out[1])
+        if leave_out is None:
+            return True
+        held, since, whole = leave_out
+        return not (e["slice"] in whole or (e["slice"] in held and e["added"] > since))
 
     # Only the chosen photos are fetched: an archive is still downloaded
     # whole, but a set of single files fetches no more than it needs.

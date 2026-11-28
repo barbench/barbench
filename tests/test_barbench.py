@@ -494,17 +494,25 @@ class SliceTest(unittest.TestCase):
                                  ({**good, "held_out": [14]}, "not a list of slices"),
                                  (["e", "f"], "not a declaration"),
                                  ({**good, "since": "2026-02-30"}, "not a date"),
-                                 ({**good, "declared_by": ""}, "who declared it")):
+                                 ({**good, "declared_by": ""}, "who declared it"),
+                                 ({**good, "left_out": []}, "left_out .* is not a list of slices"),
+                                 ({**good, "left_out": ["ef"]}, "left_out .* is not a list of slices"),
+                                 ({**good, "left_out": ["e", "e"]}, "left_out .* is not a list of slices")):
                 declare("r", bad)
                 with self.assertRaisesRegex(ValueError, message):
                     slices.declarations(d)
 
     def test_a_comparison_holds_out_the_shared_slices_for_every_reader(self):
         with tempfile.TemporaryDirectory() as d:
-            for reader, held, since in (("p", ["e", "f"], "2026-11-22"), ("q", ["0", "e", "f"], "2026-12-05"),
-                                        ("r", ["a", "b"], "2026-11-01")):
+            for reader, held, since, left in (("p", ["e", "f"], "2026-11-22", ["f", "e", "3"]),
+                                              ("q", ["0", "e", "f"], "2026-12-05", None),
+                                              ("r", ["a", "b"], "2026-11-01", None)):
+                declared = {"reader": reader, "held_out": held, "since": since, "declared_by": "x"}
+                if left is not None:
+                    declared["left_out"] = left
                 with open(os.path.join(d, reader + ".json"), "w") as f:
-                    json.dump({"reader": reader, "held_out": held, "since": since, "declared_by": "x"}, f)
+                    json.dump(declared, f)
+            # Slices left out whole change no comparison.
             self.assertEqual(slices.held_out_for(["p"], d), ("ef", "2026-11-22"))
             # The latest declaration decides, so every photo is held out for all.
             self.assertEqual(slices.held_out_for(["p", "q"], d), ("ef", "2026-12-05"))
@@ -514,8 +522,10 @@ class SliceTest(unittest.TestCase):
                 slices.held_out_for(["p", "r"], d)
             with self.assertRaisesRegex(ValueError, "no readers named"):
                 slices.held_out_for([], d)
-            # What a reader's own runs leave out: its slices, after its date.
-            self.assertEqual(slices.held_out_by("q", d), ("0ef", "2026-12-05"))
+            # What a reader's own runs leave out: its slices, after its date,
+            # and the slices it leaves out whole, in order.
+            self.assertEqual(slices.held_out_by("q", d), ("0ef", "2026-12-05", ""))
+            self.assertEqual(slices.held_out_by("p", d), ("ef", "2026-11-22", "3ef"))
             with self.assertRaisesRegex(ValueError, "no declaration from zbar"):
                 slices.held_out_by("zbar", d)
 
@@ -526,6 +536,17 @@ class SliceTest(unittest.TestCase):
         self.assertEqual(sorted(declared), ["streepjes"])
         self.assertEqual(slices.held_out_for(["streepjes"]), ("ef", "2026-11-22"))
         self.assertTrue(set(declared) <= set(adapters.ADAPTERS))
+
+    def test_streepjes_runs_leave_out_every_photo_of_its_held_out_slices(self):
+        # Streepjes is starting to read EAN-13 and UPC-A, the symbols of
+        # every photo listed in slices e and f before its declaration, which
+        # it had read only as negatives: its own runs leave those slices out
+        # whole (its declaration's note), so no run shows what it reads on
+        # them. Counted, so a failure names no photo.
+        held, since, whole = slices.held_out_by("streepjes")
+        kept = sum(1 for listing in photos.load_lists() for e in listing["images"]
+                   if e["slice"] in held and e["slice"] not in whole and e["added"] <= since)
+        self.assertEqual(kept, 0, f"{kept} photos in slices {held} are in Streepjes's own runs")
 
     def test_seeds_are_0_or_more(self):
         with tempfile.TemporaryDirectory() as d:
@@ -547,7 +568,7 @@ class SliceTest(unittest.TestCase):
                         (["--slices", "e,f"], "ef", None, None),
                         (["--added-after", "2026-11-21"], slices.SLICES, "2026-11-21", None),
                         (["--held-out-for", "streepjes"], "ef", "2026-11-22", None),
-                        (["--dev-for", "streepjes"], slices.SLICES, None, ("ef", "2026-11-22")),
+                        (["--dev-for", "streepjes"], slices.SLICES, None, ("ef", "2026-11-22", "ef")),
                     ):
                         self.assertEqual(cli.main(["photos", out, *args]), 0, args)
                         given = generate.call_args.kwargs

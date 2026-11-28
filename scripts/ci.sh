@@ -27,7 +27,7 @@ readers=zxing-cpp
 photo_choice=()
 if [ -n "${STREEPJES_BIN:-}" ]; then
     readers="zxing-cpp,streepjes"
-    # streepjes runs on no photo it declares held out.
+    # streepjes runs on no photo it declares held out or left out.
     photo_choice=(--dev-for streepjes)
 fi
 # Gates on zxing-cpp that check barbench, not zxing-cpp: a corpus, a

@@ -49,11 +49,14 @@ until the next release.
 ## Declaring what a reader holds out
 
 A reader's maintainers say which slices they hold out, and since when, in
-`barbench/readers/NAME.json` (`reader`, `held_out`, `since`, `declared_by`, and a `note`). Declare
+`barbench/readers/NAME.json` (`reader`, `held_out`, `since`, `declared_by`, a `note`, and optionally `left_out`). Declare
 honestly: from the day you start holding out if you have looked at the photos already listed,
 earlier only if you never have. Published comparisons use the shared slices `e` and `f`, so a
 reader that wants to be compared holds those out. Its own CI then runs on `photos --dev-for NAME`,
-which leaves out its held-out photos.
+which leaves out its held-out photos. A reader may also list slices as `left_out`: `--dev-for`
+then leaves out every photo in them, whatever its date. That is for photos it has looked at and
+must not look at again, such as photos of a symbology it is starting to read that it had run over
+only as negatives; they stay out of its held-out photos, and the `note` says why.
 
 ## Adding a reader
 

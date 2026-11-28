@@ -764,11 +764,18 @@ class RowsTest(unittest.TestCase):
                              (["a/2.png"], "2026-11-21"))
             # Left out: the second photo's slice after a date before it was
             # added, as a reader's own runs leave out what it holds out.
-            manifest = photos.generate(out, cache, [listing], opener, leave_out=(slices.of_group(second), "2026-11-30"))
+            manifest = photos.generate(out, cache, [listing], opener,
+                                       leave_out=(slices.of_group(second), "2026-11-30", ""))
             self.assertEqual(([e["from"] for e in manifest["images"]], manifest["left_out"]),
-                             (["a/1.png"], [slices.of_group(second), "2026-11-30"]))
-            manifest = photos.generate(out, cache, [listing], opener, leave_out=(slices.of_group(second), "2026-12-01"))
+                             (["a/1.png"], [slices.of_group(second), "2026-11-30", ""]))
+            manifest = photos.generate(out, cache, [listing], opener,
+                                       leave_out=(slices.of_group(second), "2026-12-01", ""))
             self.assertEqual([e["from"] for e in manifest["images"]], ["a/1.png", "a/2.png"])
+            # A slice left out whole goes whatever the date, as a reader's
+            # own runs leave out the photos its declaration lists so.
+            manifest = photos.generate(out, cache, [listing], opener,
+                                       leave_out=(slices.of_group(second), "2026-12-01", slices.of_group(second)))
+            self.assertEqual([e["from"] for e in manifest["images"]], ["a/1.png"])
             for chosen, after, message in ((slices.of_group(first), "2026-11-21", "no listed photo is in slices"),
                                            (slices.SLICES, "2026-12-01", "added after 2026-12-01"),
                                            (slices.SLICES, "today", "not a date")):

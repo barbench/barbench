@@ -22,7 +22,11 @@ Published comparisons all hold out the same slices, SHARED, so no reader
 chooses easy ones, and use only photos added after every compared reader's
 declaration, so each is held out for all of them.
 A reader's own development runs leave its held-out photos out
-(held_out_by).
+(held_out_by), and also every photo of the slices its declaration lists as
+`left_out`, whatever the date: photos its developers have already looked
+at, which it can no longer hold out, but must not look at again, such as
+photos of a symbology it is starting to read that it had run over only as
+negatives. Published comparisons do not count those as held out for it.
 """
 
 import datetime
@@ -76,6 +80,17 @@ def date(value, what):
     return value
 
 
+def slice_list(value):
+    """Whether `value` is a non-empty list of distinct slices."""
+    # One digit each: `in` on a string would also accept "ef" or "".
+    return (
+        isinstance(value, list)
+        and value
+        and all(isinstance(s, str) and len(s) == 1 and s in SLICES for s in value)
+        and len(set(value)) == len(value)
+    )
+
+
 def declarations(folder=None):
     """Every reader's declaration, by reader name, checked."""
     folder = folder or READERS
@@ -91,14 +106,10 @@ def declarations(folder=None):
         if declared.get("reader") != reader:
             raise ValueError(f"{name}: declares reader {declared.get('reader')!r}, not {reader!r}")
         held = declared.get("held_out")
-        # One digit each: `in` on a string would also accept "ef" or "".
-        if not (
-            isinstance(held, list)
-            and held
-            and all(isinstance(s, str) and len(s) == 1 and s in SLICES for s in held)
-            and len(set(held)) == len(held)
-        ):
+        if not slice_list(held):
             raise ValueError(f"{name}: held_out {held!r} is not a list of slices")
+        if "left_out" in declared and not slice_list(declared["left_out"]):
+            raise ValueError(f"{name}: left_out {declared['left_out']!r} is not a list of slices")
         date(declared.get("since"), name)
         if not isinstance(declared.get("declared_by"), str) or not declared["declared_by"]:
             raise ValueError(f"{name}: says nothing of who declared it")
@@ -107,12 +118,15 @@ def declarations(folder=None):
 
 
 def held_out_by(reader, folder=None):
-    """The slices `reader` holds out and the date after which it does, from
-    its declaration: what its own runs must leave out."""
+    """What `reader`'s own runs must leave out, from its declaration: the
+    slices it holds out, the date after which it does, and the slices it
+    leaves out whole (`left_out`; none if it declares none)."""
     known = declarations(folder)
     if reader not in known:
         raise ValueError(f"no declaration from {reader} (see readers/ and slices.py)")
-    return "".join(s for s in SLICES if s in known[reader]["held_out"]), known[reader]["since"]
+    declared = known[reader]
+    return ("".join(s for s in SLICES if s in declared["held_out"]), declared["since"],
+            "".join(s for s in SLICES if s in declared.get("left_out", [])))
 
 
 def held_out_for(readers, folder=None):

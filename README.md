@@ -275,14 +275,16 @@ developers have looked at every photo listed so far declares from the day
 it starts holding out; one that never looked can declare from any earlier
 date. barbench records declarations and cannot check them. Streepjes,
 developed against every photo listed on 21 November 2026, holds out slices
-`e` and `f` for photos added after 22 November 2026, so it has no held-out
-photos yet.
+`e` and `f` for photos added after 22 November 2026. Its own runs also
+leave out the earlier photos of those slices (`left_out` in its
+declaration), which it had read only as negatives, before it started to
+decode EAN-13 and UPC-A; they are not held out for it.
 
 Published comparisons all hold out the same slices, `e` and `f`, so no
 reader picks easy ones, and use only photos added after every compared
 reader's declaration, so each photo is held out for all of them. `photos
 --held-out-for a,b` writes exactly those, and `photos --dev-for a`
-everything reader `a` does not hold out, which is what its own CI should
+everything reader `a` neither holds out nor leaves out, which is what its own CI should
 run on; `--slices` (digits and ranges, such as `0-d`) and `--added-after`
 choose others, and each report says which slices and date it covers and
 what it left out. Every current set is public, so a reader may have met
