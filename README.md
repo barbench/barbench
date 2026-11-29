@@ -194,9 +194,11 @@ photos, and one mostly hidden by a finger.
 
 A UPC-A symbol is listed as `upca` with its 12 digits, never as the EAN-13
 with a leading zero that has the same bars. zxing-cpp 3.1.1 reports that
-13-digit form, even when it names the format UPC-A, so per-format scoring
-must strip the zero. barbench checks every symbology name, and the digit
-count and check digit of every EAN-13 and UPC-A text.
+13-digit form, even when it names the format UPC-A. Scoring EAN-13
+(`run --symbology ean13`, below) therefore counts EAN-13 and UPC-A as one
+symbology: a UPC-A's truth is its 13-digit form, and a reader's 12-digit
+UPC-A text counts as the same 13 digits. barbench checks every symbology
+name, and the digit count and check digit of every EAN-13 and UPC-A text.
 
 `symbols` lists what is known to be there, not everything that is: the
 KAIST, ArTe-Lab and ZXing EAN-13 and UPC-A photos were not looked over for
@@ -205,7 +207,13 @@ assumption, which no reader's reads have contradicted. For now each
 manifest row also has the `expected` text a Code 128 reader must report,
 taken from its Code 128 symbols; barbench refuses a photo with Code 128
 symbols of different texts, or one of unknown text, which scoring cannot
-judge yet.
+judge yet. Scoring EAN-13 takes the expected text from each photo's
+EAN-13 and UPC-A symbols when it runs, and leaves out, saying how many,
+the photos whose EAN-13 or UPC-A symbols are of unknown or different
+texts, and those with a symbol of unknown kind, which may be an EAN-13
+a reader rightly reads. That the photos not looked over hold no other
+EAN-13 or UPC-A symbol is an assumption too: one there would count as a
+misread.
 
 `corners` say where a symbol is: four points `[x, y]` in the photo's
 stored pixels (x right, y down, `(0, 0)` the top-left corner of the
@@ -298,8 +306,12 @@ new seed.
 
 ## Readers
 
-Each reader runs through an adapter with the same contract: PGM paths in,
-decoded Code 128 texts per image out.
+Each reader runs through an adapter with the same contract: PGM paths and
+a symbology in, the texts each image decoded as that symbology alone out.
+`run` asks for Code 128, or with `--symbology ean13` for EAN-13: each
+reader's own EAN-13 format, which reads UPC-A symbols as EAN-13 too
+(zxing-cpp, ZBar and Vision report them as 13 digits; a streepjes build
+reads EAN-13 only with its `ean13` feature, and is skipped otherwise).
 
 - **streepjes**: the Streepjes reader's `streepjes` command, default
   effort, one process for the batch. Set `STREEPJES_BIN` to the binary.
@@ -364,8 +376,14 @@ a streepjes build may lack either, which `time` asks it. Their payloads
 run from 4 to 64 characters, so the symbols come in several sizes, each
 recorded in the manifest. zxing-cpp alone draws them, being the one
 pinned encoder that writes them, and checks them too, so they are for
-timing rather than read rates: `run` scores Code 128 only and refuses
-them.
+timing rather than read rates: `run` scores Code 128, and EAN-13 on
+photos, and refuses them.
+
+`python -m barbench run DIR --symbology ean13` scores the photo tier for
+EAN-13, UPC-A included: photos with an EAN-13 or UPC-A symbol are its
+positives, the others its negatives, and read rates are broken down by
+photo set. It needs photos, which list their symbols; a synthetic tier
+holds no EAN-13.
 
 For the photo tier, `python -m barbench photos DIR` in place of `corpus`
 downloads and converts the photos into `DIR-cache`: about 143 MB from the

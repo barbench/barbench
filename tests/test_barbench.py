@@ -211,7 +211,7 @@ class Corpus2dTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()) as err:
                 cli.main(["run", d, "--readers", "zxing-cpp"])
         self.assertEqual(e.exception.code, 2)
-        self.assertIn("Code 128 only", err.getvalue())
+        self.assertIn("for `barbench time`", err.getvalue())
 
 
 class ScoreTest(unittest.TestCase):
@@ -333,7 +333,7 @@ class SweepTest(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(cli.main(["sweep", corpus_dir, "--per-point", "1"]), 0)
 
-            def reads_all(paths):
+            def reads_all(paths, symbology="code128"):
                 with open(os.path.join(corpus_dir, "manifest.json")) as f:
                     images = json.load(f)["images"]
                 return [{"texts": [e["expected"]]} for e in images], 0.1, "test"
@@ -756,7 +756,7 @@ class SourceTest(unittest.TestCase):
                 json.dump({"tier": "synthetic", "seed": 0, "encoders": {}, "grid": {},
                            "images": [{"file": "a.pgm", "expected": None, "kind": "noise"}]}, f)
             out = os.path.join(d, "r.json")
-            fake = {"fake": lambda paths: ([{"texts": []}], 0.1, "1")}
+            fake = {"fake": lambda paths, symbology="code128": ([{"texts": []}], 0.1, "1")}
             with mock.patch.dict(adapters.ADAPTERS, fake), mock.patch.object(source, "commit", return_value="cd" * 20):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(cli.main(["run", d, "--readers", "fake", "--out", out]), 0)
@@ -803,7 +803,8 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(set(adapters.FORMAT_NAMES), set(adapters.ADAPTERS))
         for reader, names in adapters.FORMAT_NAMES.items():
             self.assertIn("code128", names, reader)
-            self.assertLessEqual(set(names), set(corpus.SYMBOLOGIES), reader)
+            self.assertIn("ean13", names, reader)
+            self.assertLessEqual(set(names), set(corpus.SYMBOLOGIES) | set(adapters.RUN_SYMBOLOGIES), reader)
         # What `run` asks for is unchanged.
         self.assertEqual(adapters.STREEPJES_OPTIONS, ["--formats", "code128", "--"])
         self.assertEqual(adapters.ZBAR_OPTIONS, ["--quiet", "--raw", "-Sdisable", "-Scode128.enable"])
@@ -1197,6 +1198,200 @@ class TimingTest(unittest.TestCase):
         with mock.patch.object(timing.sys, "executable", broken):
             report = self.time("--readers", "zxing-cpp", "--runs", "1")
         self.assertIn("cannot be timed", report["readers"]["zxing-cpp"]["skipped"])
+
+
+class Ean13Test(unittest.TestCase):
+    """EAN-13 scored on photos, UPC-A included as an EAN-13 with a leading 0."""
+
+    #: A photo tier of five photos: an EAN-13, a UPC-A, a Code 128 alone, a
+    #: UPC-A whose text is not known and a symbol of unknown kind.
+    IMAGES = [
+        {"file": "ean.pgm", "expected": None, "set": "shop", "symbols": [{"symbology": "ean13", "text": "4006381333931"}]},
+        {"file": "upc.pgm", "expected": None, "set": "lab", "symbols": [{"symbology": "upca", "text": "036000291452"}]},
+        {"file": "c128.pgm", "expected": "BENCH", "set": "shop", "source": "zxing",
+         "symbols": [{"symbology": "code128", "text": "BENCH"}]},
+        {"file": "unknown.pgm", "expected": None, "set": "lab", "symbols": [{"symbology": "upca", "text": None}]},
+        {"file": "kind.pgm", "expected": None, "set": "lab", "symbols": [{"symbology": None, "text": None}]},
+    ]
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        for e in self.IMAGES:
+            pgm.write(os.path.join(self.dir.name, e["file"]), np.full((8, 8), 255, np.uint8))
+        with open(os.path.join(self.dir.name, "manifest.json"), "w") as f:
+            json.dump({"tier": "photos", "seed": None, "encoders": {}, "grid": {"source": ["zxing"]},
+                       "images": self.IMAGES}, f)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_with(self, reads, *args):
+        """Runs a fake reader that reads `reads` (file to texts) and records
+        the symbology it was asked for; returns the exit status, the report,
+        what it was asked for and what `run` printed."""
+        asked = []
+
+        def fake(paths, symbology="code128"):
+            asked.append(symbology)
+            return [{"texts": reads.get(os.path.basename(p), [])} for p in paths], 0.1, "1"
+
+        out = os.path.join(self.dir.name, "r.json")
+        printed = io.StringIO()
+        with mock.patch.dict(adapters.ADAPTERS, {"fake": fake}):
+            with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+                status = cli.main(["run", self.dir.name, "--readers", "fake", "--out", out, *args])
+        with open(out) as f:
+            return status, json.load(f), asked, printed.getvalue()
+
+    def symbols(self, *symbols):
+        """PGMs of rendered `symbols` (python-barcode's) at two pixels a
+        module, in the test's folder."""
+        paths = []
+        for i, symbol in enumerate(symbols):
+            modules = [int(c) for c in symbol.build()[0]]
+            path = os.path.join(self.dir.name, f"{i}.pgm")
+            pgm.write(path, corpus.render(modules, 2.0, 0.0, 0.0, 0.0, np.random.default_rng(0)))
+            paths.append(path)
+        return paths
+
+    def test_upca_texts_count_with_or_without_their_leading_0(self):
+        self.assertEqual(score.gtin13("036000291452"), "0036000291452")
+        self.assertEqual(score.gtin13("0036000291452"), "0036000291452")
+        # Anything but 12 digits stays as it is, to count as a misread.
+        for text in ("4006381333931", "03600029145", "03600029145x", "０３６０００２９１４５２", ""):
+            self.assertEqual(score.gtin13(text), text)
+
+    def test_a_photos_ean13_text_takes_upca_with_a_leading_0(self):
+        ean, upc, c128, unknown, kind = self.IMAGES
+        self.assertEqual(photos.expected_for(ean, "ean13"), "4006381333931")
+        self.assertEqual(photos.expected_for(upc, "ean13"), "0036000291452")
+        self.assertIsNone(photos.expected_for(c128, "ean13"))
+        self.assertEqual(photos.expected_for(c128, "code128"), "BENCH")
+        with self.assertRaisesRegex(photos.Unscorable, "unknown text"):
+            photos.expected_for(unknown, "ean13")
+        # A symbol of unknown kind may be an EAN-13 a reader rightly reads.
+        with self.assertRaisesRegex(photos.Unscorable, "unknown kind"):
+            photos.expected_for(kind, "ean13")
+        self.assertIsNone(photos.expected_for(kind, "code128"))
+        both = {"file": "two.pgm", "symbols": [{"symbology": "ean13", "text": "4006381333931"},
+                                               {"symbology": "upca", "text": "036000291452"}]}
+        with self.assertRaisesRegex(photos.Unscorable, "different texts"):
+            photos.expected_for(both, "ean13")
+        # The same symbol listed twice is one text.
+        twice = {"file": "twice.pgm", "symbols": [{"symbology": "upca", "text": "036000291452"}] * 2}
+        self.assertEqual(photos.expected_for(twice, "ean13"), "0036000291452")
+        with self.assertRaisesRegex(ValueError, "not scored for qr"):
+            photos.expected_for(ean, "qr")
+
+    def test_run_scores_ean13_photos_and_asks_readers_for_ean13(self):
+        # The UPC-A read as 12 digits, as some readers report it.
+        status, report, asked, printed = self.run_with(
+            {"ean.pgm": ["4006381333931"], "upc.pgm": ["036000291452"], "c128.pgm": ["BENCH"]},
+            "--symbology", "ean13", "--no-misreads", "fake")
+        self.assertEqual(asked, ["ean13"])
+        self.assertEqual((report["symbology"], report["unscored"]), ("ean13", 2))
+        self.assertIn("2 photos left out: their ean13 symbols cannot be scored yet", printed)
+        s = report["readers"]["fake"]["score"]
+        # The Code 128 photo is a negative: its text, which an EAN-13 reader
+        # would not report, counts as a false positive.
+        self.assertEqual((s["read"], s["positives"], s["misread"]), (2, 2, 0))
+        self.assertEqual((s["false_positive"], s["negatives"]), (1, 1))
+        self.assertEqual(status, 1)
+        self.assertEqual(report["grid"], {"set": ["shop", "lab"]})
+        self.assertEqual(s["by"]["set"], {"shop": {"read": 1, "of": 1, "rate": 1.0},
+                                          "lab": {"read": 1, "of": 1, "rate": 1.0}})
+        # The report keeps what the reader printed.
+        self.assertEqual([(r["file"], r["texts"]) for r in report["readers"]["fake"]["results"]],
+                         [("ean.pgm", ["4006381333931"]), ("upc.pgm", ["036000291452"]), ("c128.pgm", ["BENCH"])])
+        # The 13-digit form reads too; a wrong check digit is a misread.
+        _, report, _, _ = self.run_with({"upc.pgm": ["0036000291452"], "ean.pgm": ["4006381333932"]},
+                                     "--symbology", "ean13")
+        s = report["readers"]["fake"]["score"]
+        self.assertEqual((s["read"], s["misread"], s["false_positive"]), (1, 1, 0))
+
+    def test_code128_is_still_what_run_scores_by_default(self):
+        status, report, asked, printed = self.run_with({"c128.pgm": ["BENCH"]})
+        self.assertEqual((asked, report["symbology"], report["unscored"]), (["code128"], "code128", 0))
+        self.assertNotIn("left out", printed)
+        s = report["readers"]["fake"]["score"]
+        self.assertEqual((s["read"], s["positives"], s["negatives"]), (1, 1, 4))
+        self.assertEqual(report["grid"], {"source": ["zxing"]})
+
+    def test_ean13_is_scored_on_photos_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            pgm.write(os.path.join(d, "a.pgm"), np.full((8, 8), 255, np.uint8))
+            with open(os.path.join(d, "manifest.json"), "w") as f:
+                json.dump({"tier": "synthetic", "seed": 0, "encoders": {}, "grid": {},
+                           "images": [{"file": "a.pgm", "expected": None, "kind": "noise"}]}, f)
+            with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()) as err:
+                cli.main(["run", d, "--readers", "zxing-cpp", "--symbology", "ean13"])
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("scored on photos", err.getvalue())
+
+    def test_a_tier_with_no_ean13_to_score_is_refused(self):
+        # Only the Code 128 photo and the unscorable ones: 0 of 0 read
+        # would fail a floor on no evidence.
+        images = [e for e in self.IMAGES if e["file"] not in ("ean.pgm", "upc.pgm")]
+        with open(os.path.join(self.dir.name, "manifest.json"), "w") as f:
+            json.dump({"tier": "photos", "seed": None, "encoders": {}, "grid": {}, "images": images}, f)
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()) as err:
+            cli.main(["run", self.dir.name, "--readers", "zxing-cpp", "--symbology", "ean13"])
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("no photo of a ean13 symbol that can be scored", err.getvalue())
+
+    def test_each_reader_is_asked_for_its_own_ean13(self):
+        self.assertEqual(adapters.streepjes_options("ean13"), ["--formats", "ean13", "--"])
+        self.assertEqual(adapters.zbar_options("ean13")[-1], "-Sean13.enable")
+        self.assertEqual(adapters.vision_options("ean13"), ["--symbology", "ean13"])
+        self.assertEqual(adapters.format_name("zxing-cpp", "ean13"), "EAN13")
+
+    def test_a_streepjes_without_ean13_is_skipped(self):
+        # A build without the feature refuses the format as a usage error.
+        fake = _script(self.dir.name, "streepjes",
+                       '[ "$1" = --version ] && { echo "streepjes 0.0.0"; exit 0; }\n'
+                       '[ "$2" = ean13 ] && { echo "streepjes: format \'ean13\' is not available in this build" >&2; exit 2; }\n'
+                       "for f; do :; done; exit 0\n")
+        with self.assertRaisesRegex(adapters.Unavailable, "does not read ean13: format 'ean13' is not available"):
+            adapters.streepjes(["x.pgm"], binary=fake, symbology="ean13")
+
+    def test_zxing_cpp_reads_ean13_and_upca_as_13_digits(self):
+        try:
+            import zxingcpp  # noqa: F401
+            from barcode import EAN13, UPCA
+        except ImportError:
+            self.skipTest("zxing-cpp or python-barcode is not installed")
+        paths = self.symbols(EAN13("400638133393"), UPCA("03600029145"))
+        results, _, _ = adapters.zxing_cpp(paths, symbology="ean13")
+        self.assertEqual(results, [{"texts": ["4006381333931"]}, {"texts": ["0036000291452"]}])
+
+    @unittest.skipUnless(shutil.which("zbarimg"), "needs zbarimg")
+    def test_zbar_reads_ean13_and_upca_as_13_digits(self):
+        from barcode import EAN13, UPCA
+
+        paths = self.symbols(EAN13("400638133393"), UPCA("03600029145"))
+        results, _, _ = adapters.zbar(paths, symbology="ean13")
+        self.assertEqual(results, [{"texts": ["4006381333931"]}, {"texts": ["0036000291452"]}])
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and swiftc")
+    def test_vision_reads_ean13_and_upca(self):
+        from barcode import EAN13, UPCA
+
+        paths = self.symbols(EAN13("400638133393"), UPCA("03600029145"))
+        with mock.patch.dict(os.environ, {"BARBENCH_VISION_CACHE": os.path.join(self.dir.name, "cache")}):
+            results, _, _ = adapters.vision(paths, symbology="ean13")
+        self.assertEqual(results, [{"texts": ["4006381333931"]}, {"texts": ["0036000291452"]}])
+
+    @unittest.skipUnless(os.environ.get("STREEPJES_BIN"), "STREEPJES_BIN not set")
+    def test_streepjes_reads_ean13_and_upca_as_13_digits_if_built_to(self):
+        from barcode import EAN13, UPCA
+
+        try:
+            adapters.streepjes_reads(os.environ["STREEPJES_BIN"], "ean13")
+        except adapters.Unavailable:
+            self.skipTest("this streepjes build does not read EAN-13")
+        paths = self.symbols(EAN13("400638133393"), UPCA("03600029145"))
+        results, _, _ = adapters.streepjes(paths, symbology="ean13")
+        self.assertEqual(results, [{"texts": ["4006381333931"]}, {"texts": ["0036000291452"]}])
 
 
 if __name__ == "__main__":

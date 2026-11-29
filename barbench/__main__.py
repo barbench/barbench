@@ -4,7 +4,7 @@
     python -m barbench sweep DIR [--seed N] [--per-point N]
     python -m barbench photos DIR [--cache DIR] [--sets a,b]
         [--slices e,f] [--added-after YYYY-MM-DD] [--held-out-for a,b] [--dev-for a]
-    python -m barbench run DIR [--readers a,b] [--out results.json]
+    python -m barbench run DIR [--readers a,b] [--out results.json] [--symbology code128|ean13]
         [--require a,b] [--no-misreads a,b] [--min-read a=0.5,b=0.4]
     python -m barbench time DIR [--readers a,b] [--runs N] [--out timing.json]
     python -m barbench plot REPORT --out curves.svg
@@ -83,6 +83,12 @@ def main(argv=None):
     run.add_argument("dir")
     run.add_argument("--readers", default=",".join(adapters.ADAPTERS))
     run.add_argument("--out", help="write the JSON report here")
+    run.add_argument(
+        "--symbology",
+        choices=adapters.RUN_SYMBOLOGIES,
+        default="code128",
+        help="the symbols to score readers on; EAN-13 (UPC-A included) on the photo tier only",
+    )
     run.add_argument(
         "--no-misreads",
         default="",
@@ -226,16 +232,39 @@ def main(argv=None):
         print(timing.table(report))
         return 0
 
-    # Every adapter `run` calls asks for Code 128, and scoring knows its
-    # texts only: on other symbols every reader would score nothing.
+    # A synthetic corpus's images name the Code 128 text they hold, and
+    # nothing else: on other symbols every reader would score nothing.
     if symbology != "code128":
-        parser.error(f"run scores Code 128 only; {args.dir} holds {symbology} symbols, for `barbench time`")
+        parser.error(f"run scores Code 128 and EAN-13 photos; {args.dir} holds {symbology} symbols, for `barbench time`")
+    wanted = args.symbology
+    # Photos whose EAN or UPC symbols scoring cannot judge, left out.
+    unscored = 0
+    if wanted != "code128":
+        # Photos list every symbol they show; synthetic images do not.
+        if not all("symbols" in e for e in manifest["images"]):
+            parser.error(f"{wanted} is scored on photos, which list their symbols; {args.dir} is a {manifest['tier']} tier")
+        images = []
+        for e in manifest["images"]:
+            try:
+                images.append(dict(e, expected=photos.expected_for(e, wanted)))
+            except photos.Unscorable:
+                unscored += 1
+        # Read rates by photo set: the photo tier's own grid names the
+        # sources of its Code 128 photos only.
+        sets = list(dict.fromkeys(e["set"] for e in images if e["expected"] is not None))
+        # Nothing to read, or nothing to find, would score 0 of 0 as a
+        # read rate of 0 and fail a floor on no evidence.
+        if not sets:
+            parser.error(f"{args.dir} holds no photo of a {wanted} symbol that can be scored")
+        manifest = dict(manifest, images=images, grid={"set": sets})
     paths = [os.path.join(args.dir, e["file"]) for e in manifest["images"]]
     report = {
         "barbench": __version__,
         "barbench_commit": source.commit(),
         "tier": manifest["tier"],
         "seed": manifest["seed"],
+        "symbology": wanted,
+        "unscored": unscored,
         "slices": manifest.get("slices"),
         "added_after": manifest.get("added_after"),
         "left_out": manifest.get("left_out"),
@@ -270,14 +299,20 @@ def main(argv=None):
     for name in readers:
         adapter = adapters.ADAPTERS[name]
         try:
-            results, seconds, version = adapter(paths)
+            results, seconds, version = adapter(paths, symbology=wanted)
         except adapters.Unavailable as e:
             report["readers"][name] = {"skipped": str(e)}
             if name in required | strict | set(floors):
                 print(f"barbench: required reader {name} unavailable: {e}", file=sys.stderr)
                 status = 1
             continue
-        scored = score.score(manifest, results)
+        judged = results
+        if wanted == "ean13":
+            # A reader's UPC-A text, 12 digits, as the 13 of the EAN-13 it
+            # was asked for (see photos.expected_for); the report keeps
+            # what it printed.
+            judged = [dict(r, texts=[score.gtin13(t) for t in r["texts"]]) for r in results]
+        scored = score.score(manifest, judged)
         if name in strict and (scored["misread"] or scored["false_positive"] or scored["errors"]):
             print(
                 f"barbench: {name} misread {scored['misread']} images, read codes in"

@@ -24,6 +24,17 @@ def wilson(read, of, z=Z95):
     return (low, high)
 
 
+def gtin13(text):
+    """A reader's EAN-13 text as 13 digits: a UPC-A's 12 digits with the
+    leading 0 of its EAN-13 form; any other text as it is, so a wrong one
+    still counts as a misread. Asked for EAN-13 alone, as `run` asks, no
+    reader adapted here reports 12 digits; this keeps one that did from
+    losing reads the bars hold."""
+    if len(text) == 12 and text.isascii() and text.isdigit():
+        return "0" + text
+    return text
+
+
 def score(manifest, results):
     """Scores one reader's `results` (one per manifest image, in order).
 
@@ -91,7 +102,10 @@ def score(manifest, results):
 
 def table(report):
     """A plain-text summary of a run's report."""
-    lines = [f"{'reader':<12} {'read':>10} {'misread':>8} {'false+':>7} {'seconds':>8}"]
+    lines = []
+    if report.get("unscored"):
+        lines.append(f"{report['unscored']} photos left out: their {report['symbology']} symbols cannot be scored yet")
+    lines.append(f"{'reader':<12} {'read':>10} {'misread':>8} {'false+':>7} {'seconds':>8}")
     for name, r in report["readers"].items():
         if "skipped" in r:
             lines.append(f"{name:<12} skipped: {r['skipped']}")

@@ -6,9 +6,9 @@
 //                     {"codes": [{"text": ..., "bytes": ...}]} or {"error": ...}
 //   vision --version  the detector's revision, the macOS build and the chip
 //
-// It asks for one symbology only: Code 128, as every adapter does in
-// `barbench run`, unless --symbology names `qr` or `datamatrix` (for
-// `barbench time` on such a corpus). It pins the request's revision: a
+// It asks for one symbology only: Code 128, unless --symbology names
+// `ean13` (for `barbench run --symbology ean13`) or `qr` or `datamatrix`
+// (for `barbench time` on such a corpus). It pins the request's revision: a
 // newer default would otherwise change the numbers with the OS.
 // Files are binary 8-bit PGM, as barbench/pgm.py writes them.
 
@@ -105,13 +105,15 @@ func chip() -> String {
 }
 
 /// The symbologies --symbology may name, as barbench names them.
-let symbologies: [String: VNBarcodeSymbology] = ["code128": .code128, "qr": .qr, "datamatrix": .dataMatrix]
+let symbologies: [String: VNBarcodeSymbology] = [
+    "code128": .code128, "qr": .qr, "datamatrix": .dataMatrix, "ean13": .ean13,
+]
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 var symbology = VNBarcodeSymbology.code128
 if arguments.first == "--symbology" {
     guard arguments.count >= 2, let chosen = symbologies[arguments[1]] else {
-        FileHandle.standardError.write(Data("--symbology needs one of code128, qr, datamatrix\n".utf8))
+        FileHandle.standardError.write(Data("--symbology needs one of code128, qr, datamatrix, ean13\n".utf8))
         exit(2)
     }
     symbology = chosen

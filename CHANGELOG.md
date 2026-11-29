@@ -7,6 +7,13 @@ All notable changes to barbench are documented in this file. The format follows
 
 ### Added
 
+- `barbench run --symbology ean13` scores the photo tier for EAN-13, UPC-A included: every reader
+  is asked for its own EAN-13 format, which reads UPC-A too, and a UPC-A counts as the EAN-13
+  with a leading 0 it is, whether a reader reports 12 digits or 13. Photos with an EAN-13 or UPC-A
+  symbol are the positives, the rest negatives; photos whose EAN-13 or UPC-A text is unknown, or
+  that show two of different texts, are left out and counted. Read rates are broken down by set,
+  and the report names its symbology. Adapters now take the symbology they ask for, and the Vision
+  helper takes `--symbology ean13`. A streepjes build without EAN-13 is skipped.
 - `barbench corpus --symbology qr` or `datamatrix` draws the synthetic grid with QR Code (Model
   2) or square Data Matrix symbols of 4 to 64 characters, drawn and checked by zxing-cpp, and
   `barbench time` on such a corpus asks every reader for that symbology alone, skipping a reader

@@ -278,6 +278,38 @@ def expected(entry, where=None):
     return texts.pop() if texts else None
 
 
+class Unscorable(ValueError):
+    """A photo whose symbols of the symbology scored cannot be judged."""
+
+
+def expected_for(entry, symbology):
+    """The text a reader of SYMBOLOGY must report on a photo, or None when
+    it shows none: for Code 128, `expected`; for EAN-13, the 13 digits of
+    its EAN-13 and UPC-A symbols, a UPC-A's 12 with the leading 0 of its
+    EAN-13 form, as the reader is asked for EAN-13 and the bars are the
+    same. Raises `Unscorable` for EAN or UPC symbols of unknown text or of
+    different texts, which scoring cannot judge yet, and for a symbol of
+    unknown kind, which may be an EAN or UPC symbol a reader rightly reads:
+    on a negative that read would count against it."""
+    if symbology == "code128":
+        return expected(entry)
+    if symbology != "ean13":
+        raise ValueError(f"photos are not scored for {symbology}")
+    texts = set()
+    for s in entry["symbols"]:
+        if s["symbology"] is None:
+            raise Unscorable(f"{entry.get('file')!r}: a symbol of unknown kind")
+        if s["symbology"] == "ean13":
+            texts.add(s["text"])
+        elif s["symbology"] == "upca":
+            texts.add(None if s["text"] is None else "0" + s["text"])
+    if None in texts:
+        raise Unscorable(f"{entry.get('file')!r}: an EAN-13 or UPC-A symbol of unknown text")
+    if len(texts) > 1:
+        raise Unscorable(f"{entry.get('file')!r}: EAN-13 or UPC-A symbols of different texts")
+    return texts.pop() if texts else None
+
+
 def check_rows(listing):
     """Refuses a photo without the facts a reader's held-out data is worked
     out from (see slices.py): a group named for its set, the slice that
